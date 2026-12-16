@@ -205,7 +205,7 @@ table.reg td.code{font-family:'Courier New',monospace;font-weight:700}
     <summary>⚙ Notas técnicas</summary>
     <div class="card" style="margin-top:10px">
       <p class="nota">
-        <b>Firebase:</b> proyecto <code>alenpro-inventario</code>. Si no conecta, opera en modo local (localStorage del navegador).<br>
+        <b>Firebase:</b> proyecto <code>alenpro-inventario</code>. Si no hay conexión con Firebase, la app no reserva códigos (así nunca salen dos documentos con el mismo código).<br>
         <b>Logo:</b> reemplaza la celda <code>[LOGO]</code> en Word con la cruz oficial de ALEN+PRO.<br>
         <b>Consecutivos:</b> se cuentan por combinación Tipo-Área (ej. PRO-CA → PRO-CA-001, PRO-CA-002…).
       </p>
@@ -592,7 +592,7 @@ function pintarDirectorio(){
 }
 
 /* ========== FIREBASE ========== */
-let modo="local",fbDB=null;
+let modo="local",fbDB=null,conectado=false;
 
 const CONSECUTIVOS_INICIALES = {
   "ACT-ST": 8, "FOR-ST": 16, "INS-ST": 1, "PLA-ST": 2, "POL-ST": 3,
@@ -626,19 +626,27 @@ async function initFirebase(){
     const db=await import("https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js");
     const app=initializeApp({databaseURL:"https://alenpro-inventario-default-rtdb.firebaseio.com"});
     fbDB={db:db.getDatabase(app),...db}; modo="online";
+    // Estado real de la conexión (no solo que cargó la librería)
+    fbDB.onValue(fbDB.ref(fbDB.db,".info/connected"),snap=>{conectado=snap.val()===true;pintarConexion();});
   }catch(e){modo="local";}
-  document.getElementById("dot").className="dot "+(modo==="online"?"online":"local");
-  document.getElementById("connTxt").textContent=modo==="online"?"Firebase conectado":"Modo local";
+  pintarConexion();
+}
+function pintarConexion(){
+  const ok=modo==="online"&&conectado;
+  document.getElementById("dot").className="dot "+(ok?"online":"local");
+  document.getElementById("connTxt").textContent=ok?"Firebase conectado":(modo==="online"?"Conectando… (sin conexión no se generan códigos)":"Sin conexión: no se pueden generar códigos");
+}
+// Los consecutivos solo se reservan en Firebase. Antes, sin conexión se numeraba en el navegador
+// (localStorage) y dos equipos podían sacar el mismo código.
+function exigirConexion(){
+  if(modo!=="online"||!conectado) throw new Error("Sin conexión con Firebase. No se reservó ningún código. Revisa internet, recarga la página e intenta de nuevo.");
 }
 async function reservar(t,a){
+  exigirConexion();
   const key=t+"-"+a;
-  if(modo==="online"){
-    const ref=fbDB.ref(fbDB.db,"consecutivos/"+key);
-    const res=await fbDB.runTransaction(ref,v=>(v||0)+1);
-    return res.snapshot.val();
-  }
-  const s=JSON.parse(localStorage.getItem("ap_consec")||"{}");
-  s[key]=(s[key]||0)+1; localStorage.setItem("ap_consec",JSON.stringify(s)); return s[key];
+  const ref=fbDB.ref(fbDB.db,"consecutivos/"+key);
+  const res=await fbDB.runTransaction(ref,v=>(v||0)+1);
+  return res.snapshot.val();
 }
 async function guardarReg(e){
   if(modo==="online") await fbDB.push(fbDB.ref(fbDB.db,"registro_documental"),e);
@@ -760,15 +768,10 @@ async function onGenerar(){
       const partes=codigo.split("-");
       const numManual=parseInt(partes[2],10);
       const key=t.s+"-"+a.s;
-      if(modo==="online"){
-        const ref=fbDB.ref(fbDB.db,"consecutivos/"+key);
-        const snap=await fbDB.get(ref);
-        const actual=snap.val()||0;
-        if(numManual>actual) await fbDB.set(ref,numManual);
-      }else{
-        const s=JSON.parse(localStorage.getItem("ap_consec")||"{}");
-        if(numManual>(s[key]||0)){ s[key]=numManual; localStorage.setItem("ap_consec",JSON.stringify(s)); }
-      }
+      exigirConexion();
+      // Subir el consecutivo si el número manual es mayor (transacción: nunca lo baja)
+      const ref=fbDB.ref(fbDB.db,"consecutivos/"+key);
+      await fbDB.runTransaction(ref,v=>(numManual>(v||0)?numManual:undefined));
     } else {
       const num=await reservar(t.s,a.s);
       codigo=`${t.s}-${a.s}-${String(num).padStart(3,"0")}`;
