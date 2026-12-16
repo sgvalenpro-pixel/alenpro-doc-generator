@@ -622,9 +622,12 @@ async function precargarConsecutivos(){
 
 async function initFirebase(){
   try{
-    const {initializeApp}=await import("https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js");
+    const firebaseApp=await import("https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js");
+    const firebaseAuth=await import("https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js");
     const db=await import("https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js");
-    const app=initializeApp({databaseURL:"https://alenpro-inventario-default-rtdb.firebaseio.com"});
+    // Sesión del APu (Firebase Authentication): la base solo se usa después de ingresar.
+    const {iniciarApu}=await import("https://sgvalenpro-pixel.github.io/alenpro-hub/apu-sesion.js");
+    const {app}=await iniciarApu({firebaseApp,firebaseAuth,nombreApp:"Generador de Documentos"});
     fbDB={db:db.getDatabase(app),...db}; modo="online";
     // Estado real de la conexión (no solo que cargó la librería)
     fbDB.onValue(fbDB.ref(fbDB.db,".info/connected"),snap=>{conectado=snap.val()===true;pintarConexion();});
